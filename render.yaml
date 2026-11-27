@@ -1,0 +1,49 @@
+services:
+  - type: web
+    name: mongo-rag-chatbot
+    runtime: python
+    buildCommand: bash build.sh
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --timeout 120
+    healthCheckPath: /api/v1/health/
+    envVars:
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      # Disable Django admin unless you explicitly need it.
+      - key: DJANGO_ENABLE_ADMIN
+        value: "false"
+      # Shared HS256 secret with the token issuer (must NOT be generated here).
+      - key: JWT_SECRET
+        sync: false
+      # Persistent Postgres for chat history/sessions (Render disks are ephemeral).
+      - key: DATABASE_URL
+        sync: false
+      # Shared cache so all workers enforce the same rate limits.
+      - key: CACHE_URL
+        sync: false
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      # Explicit CORS allow-list (comma separated); no wildcards.
+      - key: DJANGO_CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DATABASE
+        sync: false
+      - key: MONGO_MAX_POOL_SIZE
+        value: "50"
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: INGEST_TOKEN
+        generateValue: true
+      - key: MEM0_ENABLED
+        value: "true"
+      - key: MEM0_API_KEY
+        sync: false
