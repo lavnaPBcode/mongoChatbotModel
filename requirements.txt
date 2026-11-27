@@ -14,4 +14,3 @@ djangorestframework-simplejwt>=5.3
 dj-database-url
 psycopg2-binary
 redis>=5.0
--e ./lib/boosthis-py
