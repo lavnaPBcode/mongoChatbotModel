@@ -47,6 +47,13 @@ _PROTECTED_WORDS = {
     # Negation-prefixed status words — must NOT be corrected to their root
     "uncompleted", "uncomplete", "incomplete", "incomplet", "unfinished",
     "inprogress", "notcompleted", "notcomplete", "unfinish",
+    # Leave & attendance domain words — must NOT be corrupted by corpus terms (e.g. quota -> quora)
+    "leave", "leaves", "remaining", "left", "available", "balance", "balances",
+    "quota", "quotas", "entitlement", "entitlements", "accrual", "accrued",
+    "short", "full", "half", "halfday", "holiday", "holidays",
+    "attendance", "presence", "present", "absent", "late", "wfh",
+    "check", "checked", "checkin", "checkout", "punch", "punched", "punchin", "punchout",
+    "today", "yesterday", "tomorrow",
 }
 
 
@@ -233,6 +240,10 @@ def correct_query(query: str) -> str:
     def repair_spelling(match):
         original = match.group(0)
         word = original.lower()
+        if word.endswith(("'s", "’s")) and len(word) > 3:
+            base = word[:-2]
+            if base in vocabulary or base in _PROTECTED_WORDS:
+                return original
         if len(word) < 4 or word in vocabulary or word in _PROTECTED_WORDS:
             return original
         corrected = _best_spelling(word, vocabulary, by_length, by_prefix)

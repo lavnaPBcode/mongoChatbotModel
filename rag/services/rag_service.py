@@ -1095,6 +1095,24 @@ def ask(
             _remember(session_id, question, result, edit_index, chat_owner_id, workspace_id=scope.workspace_id)
             return result
 
+    # Remaining leaves / leave balance / leave quota questions (from leaveaccrualbuckets / leavepolicyversions)
+    leave_balance_question = structured_query.is_leave_balance_question(query_text)
+    if leave_balance_question and not scope.is_admin and scope.user_id.startswith("guest:"):
+        raise AuthorizationError("Guest users are not permitted to view leave balance information.")
+    if leave_balance_question:
+        balance_exact = structured_query.try_structured(
+            query_text,
+            history=history,
+            current_user_id=None if scope.user_id.startswith("guest:") else scope.user_id,
+            is_admin=scope.is_admin,
+            restrict_unscoped=True,
+            workspace_id=scope.workspace_id,
+        )
+        if balance_exact is not None:
+            result = _exact_answer(question, balance_exact, history, memory_context=memory_context)
+            _remember(session_id, question, result, edit_index, chat_owner_id, workspace_id=scope.workspace_id)
+            return result
+
     # Leave-time questions (Full Leave / Short Leave / Halfday Leave logged time)
     # are read from nested loggedTime entries on leave task cards. Privacy is
     # enforced inside _leave_time_answer: a non-admin account only ever sees its

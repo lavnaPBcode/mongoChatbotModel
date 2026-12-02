@@ -1900,6 +1900,127 @@ class AttendanceQueryTests(MongoCase):
         self.assertIn("Vikas Sharma", result["answer"])
         self.assertIn("present", result["answer"].lower())
 
+    def test_check_in_and_check_out_queries_route_to_attendance(self):
+        with patch.object(llm_service, "plan_query", return_value=None), \
+                patch.object(llm_service, "generate", return_value="ok"):
+            res_in = rag_service.ask("Did vikas check in today?", user_id=self.admin_id)
+            res_out = rag_service.ask("Did vikas check out today?", user_id=self.admin_id)
+            res_punch = rag_service.ask("Did aisha punch in today?", user_id=self.admin_id)
+        for res in (res_in, res_out, res_punch):
+            self.assertEqual(res["mode"], "structured")
+            self.assertEqual(res["collection"], "attendancedays")
+        self.assertIn("checked in today", res_in["answer"].lower())
+        self.assertIn("Vikas Sharma", res_in["answer"])
+        self.assertIn("checked out today", res_out["answer"].lower())
+        self.assertIn("Aisha Khan", res_punch["answer"])
+
+
+class LeaveBalanceTests(MongoCase):
+    """Remaining leave balances and quotas are computed from 'leaveaccrualbuckets' and 'leavepolicyversions'."""
+
+    structured = True
+
+    def setUp(self):
+        super().setUp()
+        scope_patch = patch.object(
+            authorization_service, "resolve_scope",
+            side_effect=lambda user_id, email=None, workspace_id=None: self.real_resolve_scope(
+                user_id or self.admin_id, email=email, workspace_id=workspace_id),
+        )
+        scope_patch.start()
+        self.addCleanup(scope_patch.stop)
+
+        from datetime import datetime, timedelta, timezone
+        self.mohit_id = ObjectId()
+        self.vikas_id = ObjectId()
+        self.full_lt = ObjectId()
+        self.short_lt = ObjectId()
+        self.db["users"].insert_many([
+            {"_id": self.mohit_id, "name": "Mohit Gahlyan", "email": "mohit.g@example.com", "role": "employee"},
+            {"_id": self.vikas_id, "name": "Vikas Bhardwaj", "email": "vikas@example.com", "role": "employee"},
+        ])
+        self.db["leavetypes"].insert_many([
+            {"_id": self.full_lt, "name": "Full Day Leave", "key": "full_day"},
+            {"_id": self.short_lt, "name": "Short Leave", "key": "short_leave"},
+        ])
+        future = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=60)
+        past = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=5)
+        self.db["leaveaccrualbuckets"].insert_many([
+            {"user": self.mohit_id, "leaveType": self.full_lt, "period": "2026-10", "status": "active",
+             "sourceType": "MONTHLY_ACCRUAL", "creditedAmount": 2, "consumedAmount": 1, "debitedAmount": 1,
+             "reservedAmount": 0, "expiredAmount": 0, "expiresAt": future},
+            {"user": self.mohit_id, "leaveType": self.full_lt, "period": "2026-11", "status": "active",
+             "sourceType": "MONTHLY_ACCRUAL", "creditedAmount": 2, "consumedAmount": 0, "debitedAmount": 0,
+             "reservedAmount": 0, "expiredAmount": 0, "expiresAt": future},
+            {"user": self.mohit_id, "leaveType": self.short_lt, "period": "2026-11", "status": "expired",
+             "sourceType": "MONTHLY_ACCRUAL", "creditedAmount": 1, "consumedAmount": 0, "debitedAmount": 0,
+             "reservedAmount": 0, "expiredAmount": 1, "expiresAt": past},
+            {"user": self.mohit_id, "leaveType": self.short_lt, "period": "2026-12", "status": "active",
+             "sourceType": "MONTHLY_ACCRUAL", "creditedAmount": 1, "consumedAmount": 0, "debitedAmount": 0,
+             "reservedAmount": 0, "expiredAmount": 0, "expiresAt": future},
+            {"user": self.vikas_id, "leaveType": self.full_lt, "period": "2026-10", "status": "active",
+             "sourceType": "JOINING_CREDIT", "creditedAmount": 1.58, "consumedAmount": 0, "debitedAmount": 0,
+             "reservedAmount": 0, "expiredAmount": 0, "expiresAt": future},
+        ])
+        self.db["leavepolicyversions"].insert_one({
+            "status": "published",
+            "leaveTypeRules": [
+                {"leaveType": self.full_lt, "monthlyCreditAmount": 2, "expiryRule": {"months": 3},
+                 "carryForward": {"maxAmount": 2}},
+                {"leaveType": self.short_lt, "monthlyCreditAmount": 1, "expiryRule": {"months": 1}},
+            ],
+        })
+
+    def ask(self, question, **kwargs):
+        with patch.object(rag_service.retrieval, "search") as search, \
+             patch.object(llm_service, "plan_query") as planner, \
+             patch.object(llm_service, "generate", return_value="short answer") as generate:
+            result = rag_service.ask(question, user_id=kwargs.pop("user_id", self.admin_id), **kwargs)
+        return result, search, planner, generate
+
+    def test_admin_can_query_employee_remaining_leaves(self):
+        r_mohit, search, _, generate = self.ask("Show Mohit Gahlyan's remaining leaves")
+        self.assertEqual(r_mohit["mode"], "structured")
+        self.assertEqual(r_mohit["collection"], "leaveaccrualbuckets")
+        self.assertIn("Mohit Gahlyan", r_mohit["answer"])
+        self.assertIn("3 total day(s)", r_mohit["answer"])
+        self.assertIn("**Full Day Leave**: 2 remaining", r_mohit["answer"])
+        self.assertIn("**Short Leave**: 1 remaining", r_mohit["answer"])
+        search.assert_not_called()
+        generate.assert_not_called()
+
+        r_vikas, search2, _, _ = self.ask("Show vikas remaining leaves")
+        self.assertEqual(r_vikas["mode"], "structured")
+        self.assertIn("Vikas Bhardwaj", r_vikas["answer"])
+        self.assertIn("1.58", r_vikas["answer"])
+        search2.assert_not_called()
+
+    def test_employee_can_query_own_short_leave_balance_but_not_others(self):
+        own, _, _, _ = self.ask("How many short leaves do I have remaining?", user_id=str(self.mohit_id))
+        self.assertEqual(own["mode"], "structured")
+        self.assertIn("1 day(s)", own["answer"])
+        self.assertIn("Short Leave", own["answer"])
+
+        other, _, _, _ = self.ask("Show Mohit Gahlyan's remaining leaves", user_id=str(self.vikas_id))
+        self.assertEqual(other["mode"], "structured")
+        self.assertIn("not authorized", other["answer"].lower())
+
+    def test_guest_cannot_query_leave_balances(self):
+        with self.assertRaises(AuthorizationError):
+            rag_service.ask("Show vikas remaining leaves", user_id="guest:abc")
+
+    def test_org_wide_leave_quota_balances_and_policy_quota(self):
+        org_res, _, _, _ = self.ask("List employee leave quota balances")
+        self.assertEqual(org_res["mode"], "structured")
+        self.assertIn("Mohit Gahlyan", org_res["answer"])
+        self.assertIn("Vikas Bhardwaj", org_res["answer"])
+
+        pol_res, _, _, _ = self.ask("Full-day leave quota")
+        self.assertEqual(pol_res["mode"], "structured")
+        self.assertEqual(pol_res["collection"], "leavepolicyversions")
+        self.assertIn("Full Day Leave", pol_res["answer"])
+        self.assertIn("monthly credit: 2", pol_res["answer"])
+
 
 class LoggedTimeTests(MongoCase):
     """Logged-time questions always read nested `loggedTime` entries on 'cards', completely."""

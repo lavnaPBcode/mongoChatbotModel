@@ -2103,8 +2103,8 @@ _LOGGED_TIME_STOPS = _NAME_STOPS | {
 }
 
 _LEAVE_TYPE_PATTERN = re.compile(
-    r"\b(?:full[\s_-]*day\s+leave|full[\s_-]*leave|short[\s_-]*day\s+leave|short[\s_-]*leave|"
-    r"halfday\s+leave|half[- ]day\s+leave|fullleave|shortleave|halfdayleave)\b",
+    r"\b(?:full[\s_-]*day\s+leaves?|full[\s_-]*leaves?|short[\s_-]*day\s+leaves?|short[\s_-]*leaves?|"
+    r"halfday\s+leaves?|half[- ]day\s+leaves?|fullleaves?|shortleaves?|halfdayleaves?)\b",
     re.IGNORECASE,
 )
 _LEAVE_TYPES_PATTERN = re.compile(
@@ -2162,20 +2162,23 @@ _LEAVE_HISTORY_PATTERN = re.compile(
 )
 
 _ATTENDANCE_PATTERN = re.compile(
-    r"\b(?:attendance|present|absent|late|punched?\s*(?:in|out)|checked?\s*(?:in|out)|wfh|work\s+from\s+home|presence)\b",
+    r"\b(?:attendance|present|absent|late|punch(?:ed)?[\s-]*(?:in|out)|check(?:ed)?[\s-]*(?:in|out)|"
+    r"checkin|checkout|punchin|punchout|wfh|work\s+from\s+home|presence)\b",
     re.IGNORECASE,
 )
 
 _ATTENDANCE_PERSON_PATTERNS = (
     r"\b(?:is|was|were|are|has|have|did|does|do)\s+"
     r"((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+?)\s+"
-    r"(?:present|absent|late|in\s+office|on\s+duty|wfh|working\s+from\s+home|punched|checked|attendance|presence)\b",
+    r"(?:present|absent|late|in\s+office|on\s+duty|wfh|working\s+from\s+home|punch(?:ed)?|check(?:ed)?|checkin|checkout|attendance|presence)\b",
     r"\b((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)['\u2019]s\s+"
-    r"(?:attendance|presence|punch|check[\s-]?in|check[\s-]?out|wfh)\b",
-    r"\b(?:attendance|presence|punch[\s-]?in|punch[\s-]?out|check[\s-]?in|check[\s-]?out|wfh)\s+"
+    r"(?:attendance|presence|punch(?:[\s-]?in|[\s-]?out)?|check(?:[\s-]?in|[\s-]?out)|checkin|checkout|wfh)\b",
+    r"\b(?:attendance|presence|punch[\s-]?(?:in|out)|check[\s-]?(?:in|out)|checkin|checkout|wfh)\s+"
     r"(?:of|for|by)\s+((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)",
     r"\b((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+?)\s+"
     r"(?:present|absent|late)\s+(?:today|yesterday|on|for)\b",
+    r"\b((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+?)\s+"
+    r"(?:punch(?:ed)?[\s-]*(?:in|out)|check(?:ed)?[\s-]*(?:in|out)|checkin|checkout)\b",
     r"\b((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)\s+(?:attendance|presence)\b",
     r"\b(?:did|does|has|have)\s+"
     r"((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)\s+"
@@ -2184,11 +2187,12 @@ _ATTENDANCE_PERSON_PATTERNS = (
 
 _ATTENDANCE_NON_NAMES = {
     "present", "absent", "late", "wfh", "attendance", "presence", "today", "yesterday",
-    "tomorrow", "checkin", "checkout", "punch", "punched", "office", "home", "work",
+    "tomorrow", "checkin", "checkout", "punchin", "punchout", "punch", "punched", "check", "checked",
+    "office", "home", "work", "when", "not", "yet",
     "who", "which", "what", "the", "employee", "employees", "team", "member", "members",
     "user", "users", "list", "show", "everyone", "everybody", "all", "staff", "people",
     "person", "persons", "in", "out", "on", "for", "is", "are", "was", "were", "did",
-    "does", "do", "has", "have", "my", "our", "their", "his", "her",
+    "does", "do", "has", "have", "had", "my", "our", "their", "his", "her",
 }
 
 _ATTENDANCE_PRESENT_STATES = {"PRESENT", "HALF_PRESENT", "MISSING_CHECKOUT"}
@@ -2221,7 +2225,11 @@ def _attendance_status(text: str):
         return "late"
     if re.search(r"\b(?:wfh|work\s+from\s+home|remote)\b", lowered):
         return "wfh"
-    if re.search(r"\b(?:present|in\s+office|on\s+duty|punched\s+(?:in|out)|checked\s+(?:in|out))\b", lowered):
+    if re.search(r"\b(?:punch(?:ed)?[\s-]*out|check(?:ed)?[\s-]*out|checkout|punchout)\b", lowered):
+        return "checkout"
+    if re.search(r"\b(?:punch(?:ed)?[\s-]*in|check(?:ed)?[\s-]*in|checkin|punchin)\b", lowered):
+        return "checkin"
+    if re.search(r"\b(?:present|in\s+office|on\s+duty)\b", lowered):
         return "present"
     return None
 
@@ -2231,6 +2239,10 @@ def _attendance_status_filter(status: str):
         return {"presenceState": _ATTENDANCE_ABSENT_REGEX}
     if status == "present":
         return {"presenceState": _ATTENDANCE_PRESENT_REGEX}
+    if status == "checkin":
+        return {"firstCheckInAt": {"$ne": None}}
+    if status == "checkout":
+        return {"lastCheckOutAt": {"$ne": None}}
     if status == "late":
         return {"punctualityState": re.compile(r"LATE", re.IGNORECASE)}
     if status == "wfh":
@@ -2244,6 +2256,10 @@ def _attendance_matches(doc: dict, status: str) -> bool:
     presence = str(doc.get("presenceState") or "").upper()
     if status == "present":
         return presence in _ATTENDANCE_PRESENT_STATES
+    if status == "checkin":
+        return bool(doc.get("firstCheckInAt"))
+    if status == "checkout":
+        return bool(doc.get("lastCheckOutAt"))
     if status == "absent":
         return presence == "ABSENT"
     if status == "late":
@@ -2429,7 +2445,7 @@ def _attendance_answer(question: str, history: list = None, current_user_id: str
                 break
 
     explicit_attendance = bool(re.search(
-        r"\b(?:attendance|presence|wfh|work\s+from\s+home|punch(?:ed)?\s*(?:in|out)|check(?:ed)?\s*(?:in|out))\b",
+        r"\b(?:attendance|presence|wfh|work\s+from\s+home|punch(?:ed)?[\s-]*(?:in|out)|check(?:ed)?[\s-]*(?:in|out)|checkin|checkout|punchin|punchout)\b",
         text, re.IGNORECASE))
     if not (explicit_attendance or personal or person_candidate):
         org_wide_presence = org_wide_intent and bool(
@@ -2518,6 +2534,14 @@ def _attendance_answer(question: str, history: list = None, current_user_id: str
     label = _attendance_period_label(text, period)
     db_ms = round((time.perf_counter() - started) * 1000)
 
+    if person_candidate and not target_ids:
+        answer = f"No attendance record was found for {person_name} on {label}."
+        return ExactResult(
+            collection="attendancedays", total=0, records=[],
+            conditions=f"user = {person_name}; date = {_period_label(period) or 'today'}",
+            complete=True, source="attendance", operation="lookup",
+            direct_answer=answer, timings={"db": db_ms},
+        )
     if target_ids and period.get("kind") == "day":
         doc = docs[0] if docs else None
         if doc is None:
@@ -2532,6 +2556,18 @@ def _attendance_answer(question: str, history: list = None, current_user_id: str
                     answer = f"Yes, {person_name} is present {label}{suffix}."
                 else:
                     answer = f"No, {person_name} is {presence or 'not present'} {label}."
+            elif status == "checkin":
+                check_in = _attendance_time_str(doc.get("firstCheckInAt"))
+                if check_in:
+                    answer = f"Yes, {person_name} checked in {label} at {check_in}{suffix}."
+                else:
+                    answer = f"No, {person_name} has not checked in {label}{suffix}."
+            elif status == "checkout":
+                check_out = _attendance_time_str(doc.get("lastCheckOutAt"))
+                if check_out:
+                    answer = f"Yes, {person_name} checked out {label} at {check_out}{suffix}."
+                else:
+                    answer = f"No, {person_name} has not checked out {label}{suffix}."
             elif status == "absent":
                 if _attendance_matches(doc, "absent"):
                     answer = f"Yes, {person_name} is absent {label}."
@@ -2560,7 +2596,7 @@ def _attendance_answer(question: str, history: list = None, current_user_id: str
             records = []
         else:
             what = f"{status} record(s)" if status else "attendance record(s)"
-            lines = [f"{person_name} — {len(matching)} {what} in {label}:"]
+            lines = [f"{person_name} - {len(matching)} {what} in {label}:"]
             lines.extend(f"- {_attendance_day(doc)}: {_attendance_detail(doc)}" for doc in matching)
             answer = "\n".join(lines)
             records = [_attendance_record(doc, person_name) for doc in matching]
@@ -2577,7 +2613,7 @@ def _attendance_answer(question: str, history: list = None, current_user_id: str
             entries = [(doc, name_map.get(str(doc.get("user")), "A team member")) for doc in docs]
             what = f" matching '{status}'" if status else ""
             lines = [f"{len(entries)} attendance record(s) for {label}{what}:"]
-            lines.extend(f"- **{name}** — {_attendance_day(doc)}: {_attendance_detail(doc)}"
+            lines.extend(f"- **{name}** - {_attendance_day(doc)}: {_attendance_detail(doc)}"
                          for doc, name in entries)
             answer = "\n".join(lines)
             records = [_attendance_record(doc, name) for doc, name in entries]
@@ -2631,6 +2667,24 @@ _LEAVE_REQUEST_OWNER_FIELDS = (
 
 # Words that never belong to a person's name when extracting one from a
 # leave-history question ("leaves of mohit in sep" -> "mohit").
+_LEAVE_BALANCE_PATTERN = re.compile(
+    r"\bleaves?\b.*\b(?:remaining|left|available|balances?|quotas?|entitlements?)\b"
+    r"|\b(?:remaining|left|available|balances?|quotas?|entitlements?)\b.*\bleaves?\b",
+    re.IGNORECASE,
+)
+
+
+def is_leave_balance_question(question: str) -> bool:
+    """True when the user asks about remaining leaves, leave balance, or leave quota."""
+    text = " ".join((question or "").split())
+    if not text:
+        return False
+    if re.search(r"\b(?:logged\s*time|time\s*logged|timesheets?|hours?\s+(?:logged|worked|tracked|spent)|"
+                 r"leave\s+(?:board|project)|project\s+called\s+leave)\b", text, re.IGNORECASE):
+        return False
+    return bool(_LEAVE_BALANCE_PATTERN.search(text))
+
+
 _LEAVE_NAME_STOPS = _NAME_STOPS | {
     "leave", "leaves", "in", "on", "during", "this", "last", "the", "a", "an", "and",
     "did", "do", "does", "take", "takes", "took", "taken", "taking", "has", "have", "had", "having",
@@ -2638,6 +2692,10 @@ _LEAVE_NAME_STOPS = _NAME_STOPS | {
     "request", "requests", "requested", "requesting", "application", "applications", "apply", "applies", "applied", "applying",
     "status", "history", "records", "record", "list", "show", "all", "every",
     "approved", "pending", "rejected", "cancelled", "canceled",
+    "remaining", "left", "available", "balance", "balances", "quota", "quotas", "entitlement", "entitlements",
+    "short", "full", "half", "halfday", "day", "days", "i", "my", "mine", "myself",
+    "please", "can", "could", "would", "you", "give", "check", "find",
+    "staff", "team", "everyone", "everybody", "people", "person", "persons",
     "month", "year", "week", "today", "yesterday",
 } | set(_MONTH_MAP)
 
@@ -2907,6 +2965,11 @@ _LOGGED_TIME_REGEX = (
 )
 
 
+def _strip_trailing_time(text: str) -> str:
+    """Remove trailing time patterns like '01:02 PM' or '1:02 PM' from the end of text."""
+    return re.sub(r"\d{1,2}:\d{2}\s*[AP]M\s*$", "", text, flags=re.IGNORECASE)
+
+
 def _clean_person(raw: str) -> str | None:
     if not raw:
         return None
@@ -3109,22 +3172,26 @@ def _leave_board_ids(db) -> set:
     return ids
 
 
+def _strip_possessive(word: str) -> str:
+    return re.sub(r"['\u2018\u2019`]s$", "", word, flags=re.IGNORECASE)
+
+
 def _leave_person_candidate(text: str) -> str | None:
-    """Person for leave questions ("leaves of mohit in sep", "mohit's leaves", "Anil Bansal leave requests")."""
+    """Person for leave questions ("leaves of mohit in sep", "mohit's leaves", "Show Mohit Gahlyan's remaining leaves")."""
     patterns = (
-        r"\b(?:leave|leaves)\s+(?:requests?|status|history|applications?|balance|count|days?)?\s*(?:of|for|by|taken\s+by|take\s+by)\s+((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)",
-        r"\b((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)['’]s\s+(?:leave\s+(?:requests?|status|history|applications?|balance|count|days?)|leaves?)\b",
+        r"\b(?:leave|leaves)\s+(?:requests?|status|history|applications?|balances?|quotas?|remaining|left|available|count|days?)?\s*(?:of|for|by|taken\s+by|take\s+by)\s+((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)",
+        r"\b((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)['\u2019]s\s+(?:(?:remaining|left|available|short|full[\s-]*day|half[\s-]*day)\s+)*(?:leave\s+(?:requests?|status|history|applications?|balances?|quotas?|count|days?)|leaves?)\b",
         r"\bleaves?\s+(?:did|has|had|does|do)\s+((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)(?:\s+(?:take|takes|taking|took|taken|have|has|had|having|got|get|getting|request|requests|requested|requesting|apply|applies|applied|applying)\b|[?.!,]|$)",
         r"\bdid\s+((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)\s+(?:take|takes|taking|took|taken|have|has|had|request|requests|requested|apply|applies|applied)\s+(?:any\s+|a\s+)?leaves?\b",
         r"\b(?:is|was)\s+((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)\s+on\s+leave\b",
         r"\b((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)\s+leaves?\s+(?:in|during|for)\b",
-        r"\b((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)\s+(?:leave\s+(?:requests?|status|history|applications?|balance|count|days?)|leaves?)\b",
+        r"\b((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)\s+(?:(?:remaining|left|available|short|full[\s-]*day|half[\s-]*day)\s+)*(?:leave\s+(?:requests?|status|history|applications?|balances?|quotas?|count|days?)|leaves?)\b",
         r"\b((?:[A-Za-z][A-Za-z'-]+\s+){0,2}[A-Za-z][A-Za-z'-]+)\s+(?:has|had|take|takes|taking|took|taken|requested|applied\s+for)\s+(?:any\s+|a\s+)?leaves?\b",
     )
     for pattern in patterns:
         for match in re.finditer(pattern, text, re.IGNORECASE):
-            raw_words = re.findall(r"[A-Za-z][A-Za-z'-]*", match.group(1))
-            words = [w for w in raw_words if w.lower() not in _LEAVE_NAME_STOPS]
+            raw_words = [_strip_possessive(w) for w in re.findall(r"[A-Za-z][A-Za-z'\u2018\u2019-]*", match.group(1))]
+            words = [w for w in raw_words if w and w.lower() not in _LEAVE_NAME_STOPS]
             for length in range(len(words), 0, -1):
                 for start in range(len(words) - length + 1):
                     candidate = " ".join(words[start:start + length])
@@ -3132,7 +3199,8 @@ def _leave_person_candidate(text: str) -> str | None:
                         return candidate
 
     # Fallback: scan words of the question for any known user name (up to 3 words)
-    tokens = [w for w in re.findall(r"[A-Za-z][A-Za-z'-]*", text) if w.lower() not in _LEAVE_NAME_STOPS]
+    tokens = [w for w in (_strip_possessive(t) for t in re.findall(r"[A-Za-z][A-Za-z'\u2018\u2019-]*", text))
+              if w and w.lower() not in _LEAVE_NAME_STOPS]
     for length in range(min(3, len(tokens)), 0, -1):
         for start in range(len(tokens) - length + 1):
             cand = " ".join(tokens[start:start + length])
@@ -3140,6 +3208,319 @@ def _leave_person_candidate(text: str) -> str | None:
                 return cand
 
     return None
+
+
+def _leave_type_docs(db, lt_label: str) -> list:
+    """Resolve leavetypes documents for a normalized leave type label."""
+    if not lt_label or "leavetypes" not in set(db.list_collection_names()):
+        return []
+    norm = lt_label.casefold().strip()
+    if norm == "full leave":
+        cond = {"$or": [
+            {"key": re.compile(r"^full_?day$", re.IGNORECASE)},
+            {"name": re.compile(r"^Full(?:\s+Day)?\s+Leave$", re.IGNORECASE)},
+        ]}
+    elif norm == "short leave":
+        cond = {"$or": [
+            {"key": re.compile(r"^short_?leave$", re.IGNORECASE)},
+            {"name": re.compile(r"^Short(?:\s+Day)?\s+Leave$", re.IGNORECASE)},
+        ]}
+    elif norm == "halfday leave":
+        cond = {"$or": [
+            {"key": re.compile(r"^half_?day$", re.IGNORECASE)},
+            {"name": re.compile(r"^Half[\s-]*Day\s+Leave$", re.IGNORECASE)},
+        ]}
+    else:
+        cond = {"name": re.compile(re.escape(lt_label), re.IGNORECASE)}
+    return list(db["leavetypes"].find(cond, {"_id": 1, "name": 1, "key": 1}))
+
+
+def _fmt_leave_num(value: float) -> str:
+    rounded = round(float(value or 0.0), 2)
+    if rounded == int(rounded):
+        return str(int(rounded))
+    return f"{rounded:.2f}".rstrip("0").rstrip(".")
+
+
+def _leave_balance_answer(question: str, current_user_id: str = None, history: list = None,
+                          user_name: str = None, workspace_id=None, is_admin: bool = False):
+    """Answer remaining leave balance / quota queries from 'leaveaccrualbuckets' (and 'leavepolicyversions')."""
+    text = " ".join((question or "").split())
+    if not is_leave_balance_question(text):
+        return None
+
+    db = mongo_service.get_db()
+    existing = set(db.list_collection_names())
+    if "leaveaccrualbuckets" not in existing:
+        return None
+
+    started = time.perf_counter()
+    lt_label = _leave_type_from_question(text)
+    is_personal = bool(re.search(
+        r"\b(?:my|mine|myself)\b|\b(?:do|have|am|did)\s+i\b|\bi\s+(?:have|got)\b",
+        text, re.IGNORECASE,
+    ))
+    org_wide_intent = bool(re.search(
+        r"\b(?:list|all|everyone|everybody|employees?|staff|team|members?|users?|people)\b",
+        text, re.IGNORECASE,
+    ))
+
+    # Pure policy quota lookup without person/balance/remaining/org cues (e.g. "Full-day leave quota")
+    asks_policy_quota_only = (
+        bool(re.search(r"\bquotas?\b", text, re.IGNORECASE))
+        and not re.search(r"\b(?:remaining|left|available|balances?)\b", text, re.IGNORECASE)
+        and not is_personal and not org_wide_intent
+    )
+
+    person_candidate = None if is_personal else _leave_person_candidate(text)
+    if asks_policy_quota_only and not person_candidate and "leavepolicyversions" in existing:
+        ws_policy_flt = _workspace_filter("leavepolicyversions", workspace_id, db)
+        policy_doc = db["leavepolicyversions"].find_one(
+            _and_merge(ws_policy_flt, {"status": "published"})
+        ) or db["leavepolicyversions"].find_one(ws_policy_flt)
+        if policy_doc and policy_doc.get("leaveTypeRules"):
+            lt_map = {}
+            if "leavetypes" in existing:
+                for lt in db["leavetypes"].find({}, {"name": 1}):
+                    lt_map[str(lt["_id"])] = lt.get("name") or "Leave"
+            target_lt_ids = {str(m["_id"]) for m in _leave_type_docs(db, lt_label)} if lt_label else None
+            rule_lines, records = [], []
+            for rule in policy_doc.get("leaveTypeRules", []):
+                lt_id = str(rule.get("leaveType") or "")
+                if target_lt_ids is not None and lt_id not in target_lt_ids:
+                    continue
+                lt_name = lt_map.get(lt_id, "Leave")
+                monthly = rule.get("monthlyCreditAmount")
+                exp_rule = rule.get("expiryRule") or {}
+                exp_months = exp_rule.get("months")
+                cf = (rule.get("carryForward") or {}).get("maxAmount")
+                parts = []
+                if monthly is not None:
+                    parts.append(f"monthly credit: {_fmt_leave_num(monthly)} day(s)")
+                if exp_months is not None:
+                    parts.append(f"expires after {exp_months} month(s)")
+                if cf is not None:
+                    parts.append(f"carry-forward cap: {_fmt_leave_num(cf)}")
+                summary = ", ".join(parts) or "configured in leave policy"
+                rule_lines.append(f"- **{lt_name}**: {summary}")
+                records.append({"document_id": str(policy_doc.get("_id", "")), "name": lt_name, "text": f"{lt_name}: {summary}"})
+            if rule_lines:
+                return ExactResult(
+                    collection="leavepolicyversions", total=len(rule_lines), records=records,
+                    conditions=f"leave quota policy{f'; type = {lt_label}' if lt_label else ''}",
+                    complete=True, source="planner", operation="list",
+                    direct_answer="Leave quota policy:\n\n" + "\n".join(rule_lines),
+                    timings={"db": round((time.perf_counter() - started) * 1000)},
+                )
+
+    # Check if caller explicitly named an unknown person (not org-wide and not personal)
+    if not is_personal and not person_candidate and not org_wide_intent:
+        residual = [
+            w for w in (_strip_possessive(t) for t in re.findall(r"[A-Za-z][A-Za-z'\u2018\u2019-]*", text))
+            if w and w.lower() not in _LEAVE_NAME_STOPS
+        ]
+        if residual:
+            unknown = " ".join(residual)
+            if not is_admin:
+                return ExactResult(
+                    collection="leaveaccrualbuckets", total=0, records=[], conditions="unauthorized",
+                    complete=True, source="auth", operation="lookup",
+                    direct_answer="You are not authorized to view leave balances for other team members.",
+                    timings={"db": round((time.perf_counter() - started) * 1000)},
+                )
+            return ExactResult(
+                collection="leaveaccrualbuckets", total=0, records=[],
+                conditions=f"employee = {unknown}", complete=True, source="planner", operation="lookup",
+                direct_answer=f"I couldn't find a team member named '{unknown}'.",
+                timings={"db": round((time.perf_counter() - started) * 1000)},
+            )
+
+    target_ids = None
+    target_person_name = None
+    if is_personal:
+        if not current_user_id:
+            return ExactResult(
+                collection="leaveaccrualbuckets", total=0, records=[], conditions="unverified account",
+                complete=True, source="auth", operation="lookup",
+                direct_answer="Please sign in to view your leave balance.",
+                timings={"db": round((time.perf_counter() - started) * 1000)},
+            )
+        target_ids = _id_variants([current_user_id])
+        target_person_name = user_name or "Your"
+    elif person_candidate:
+        user_ids = _ids_by_name("users", person_candidate)
+        if workspace_id and user_ids:
+            ws_user_ids = {str(uid) for uid in _user_ids_in_workspace(db, _id_variants([str(workspace_id)]))}
+            scoped_ids = [uid for uid in user_ids if str(uid) in ws_user_ids]
+            if scoped_ids:
+                user_ids = scoped_ids
+        if user_ids:
+            target_ids = _id_variants(user_ids)
+            distinct_uids = list(dict.fromkeys(str(uid) for uid in user_ids))
+            if len(distinct_uids) == 1:
+                u_doc = db["users"].find_one({"_id": {"$in": target_ids}}, {"name": 1, "fullName": 1})
+                target_person_name = (u_doc or {}).get("name") or (u_doc or {}).get("fullName") or person_candidate
+
+    if not is_admin:
+        if not current_user_id:
+            return ExactResult(
+                collection="leaveaccrualbuckets", total=0, records=[], conditions="unverified account",
+                complete=True, source="auth", operation="lookup",
+                direct_answer="Please sign in to view leave balances.",
+                timings={"db": round((time.perf_counter() - started) * 1000)},
+            )
+        curr_variants = {str(v) for v in _id_variants([current_user_id])}
+        if target_ids:
+            if not any(str(tid) in curr_variants for tid in target_ids):
+                return ExactResult(
+                    collection="leaveaccrualbuckets", total=0, records=[], conditions="unauthorized",
+                    complete=True, source="auth", operation="lookup",
+                    direct_answer="You are not authorized to view leave balances for other team members.",
+                    timings={"db": round((time.perf_counter() - started) * 1000)},
+                )
+        elif org_wide_intent:
+            return ExactResult(
+                collection="leaveaccrualbuckets", total=0, records=[], conditions="unauthorized",
+                complete=True, source="auth", operation="list",
+                direct_answer="You are not authorized to view leave balances for other team members.",
+                timings={"db": round((time.perf_counter() - started) * 1000)},
+            )
+        else:
+            target_ids = _id_variants([current_user_id])
+            target_person_name = user_name or "Your"
+
+    clauses = []
+    if target_ids:
+        clauses.append({"user": {"$in": target_ids}})
+    lt_matches = _leave_type_docs(db, lt_label) if lt_label else []
+    if lt_matches:
+        clauses.append({"leaveType": {"$in": [m["_id"] for m in lt_matches]}})
+
+    ws_flt = _workspace_filter("leaveaccrualbuckets", workspace_id, db)
+    final_query = _and_merge(ws_flt, *clauses)
+
+    docs = list(db["leaveaccrualbuckets"].find(final_query).sort([("user", 1), ("period", 1), ("createdAt", 1)]))
+    ltype_map = {}
+    if "leavetypes" in existing:
+        for lt in db["leavetypes"].find({}, {"name": 1, "key": 1}):
+            ltype_map[str(lt["_id"])] = lt.get("name") or lt.get("key") or "Leave"
+
+    user_ids_seen = [d.get("user") for d in docs if d.get("user") is not None]
+    user_map = _logged_time_user_names(db, user_ids_seen) if user_ids_seen else {}
+    if target_ids and not user_map:
+        user_map = _logged_time_user_names(db, target_ids)
+
+    now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+    by_user = {}
+    for b in docs:
+        uid = str(b.get("user") or "")
+        lt_id = str(b.get("leaveType") or "")
+        lt_name = ltype_map.get(lt_id, "Leave")
+        cred = float(b.get("creditedAmount") or 0)
+        cons = float(b.get("consumedAmount") or 0)
+        deb = float(b.get("debitedAmount") or 0)
+        res = float(b.get("reservedAmount") or 0)
+        exp = float(b.get("expiredAmount") or 0)
+        expires_at = b.get("expiresAt")
+        if isinstance(expires_at, datetime) and expires_at.tzinfo is not None:
+            expires_cmp = expires_at.astimezone(timezone.utc).replace(tzinfo=None)
+        else:
+            expires_cmp = expires_at
+        is_active = str(b.get("status") or "").lower() == "active" and (expires_cmp is None or expires_cmp >= now_utc)
+        rem = max(0.0, round(cred - cons - deb - res - exp, 2)) if is_active else 0.0
+
+        u_entry = by_user.setdefault(uid, {})
+        lt_entry = u_entry.setdefault(lt_name, {
+            "remaining": 0.0, "credited": 0.0, "consumed": 0.0,
+            "debited": 0.0, "reserved": 0.0, "expired": 0.0, "active_buckets": [],
+        })
+        lt_entry["credited"] += cred
+        lt_entry["consumed"] += cons
+        lt_entry["debited"] += deb
+        lt_entry["reserved"] += res
+        lt_entry["expired"] += exp
+        if is_active and rem > 0:
+            lt_entry["remaining"] = round(lt_entry["remaining"] + rem, 2)
+            exp_ist = document_converter.to_ist(expires_at) if expires_at else None
+            exp_str = f", expires {exp_ist.strftime('%d %b %Y')}" if exp_ist else ""
+            period_tag = b.get("period") or str(b.get("sourceType") or "").replace("_", " ").title() or "Credit"
+            lt_entry["active_buckets"].append(f"{period_tag} ({_fmt_leave_num(rem)}{exp_str})")
+
+    db_ms = round((time.perf_counter() - started) * 1000)
+    if not docs or not by_user:
+        who = target_person_name or person_candidate or "the requested scope"
+        return ExactResult(
+            collection="leaveaccrualbuckets", total=0, records=[],
+            conditions=f"leave balance for {who}", complete=True,
+            source="planner", operation="lookup" if target_ids else "list",
+            direct_answer=f"No leave balance records were found for {who}.",
+            timings={"db": db_ms},
+        )
+
+    records = []
+    if len(by_user) == 1:
+        uid, lt_stats = next(iter(by_user.items()))
+        uname = "Your" if is_personal else (user_map.get(uid) or target_person_name or "Employee")
+        total_rem = round(sum(s["remaining"] for s in lt_stats.values()), 2)
+        if lt_label and len(lt_stats) == 1:
+            lt_name, s = next(iter(lt_stats.items()))
+            meta_parts = [f"credited: {_fmt_leave_num(s['credited'])}"]
+            if s["consumed"]:
+                meta_parts.append(f"consumed: {_fmt_leave_num(s['consumed'])}")
+            if s["debited"]:
+                meta_parts.append(f"debited: {_fmt_leave_num(s['debited'])}")
+            if s["reserved"]:
+                meta_parts.append(f"reserved: {_fmt_leave_num(s['reserved'])}")
+            if s["expired"]:
+                meta_parts.append(f"expired: {_fmt_leave_num(s['expired'])}")
+            prefix = "Your" if is_personal else f"{uname}'s"
+            bucket_note = f" - active buckets: {', '.join(s['active_buckets'])}" if s["active_buckets"] else ""
+            direct_ans = f"{prefix} remaining {lt_name} balance: {_fmt_leave_num(s['remaining'])} day(s) ({', '.join(meta_parts)}){bucket_note}."
+            records.append({"document_id": uid, "name": f"{uname} - {lt_name}", "text": direct_ans})
+        else:
+            owner_hdr = "Your" if is_personal else f"{uname}'s"
+            lines = [f"{owner_hdr} remaining leaves ({_fmt_leave_num(total_rem)} total day(s)):", ""]
+            for lt_name in sorted(lt_stats):
+                s = lt_stats[lt_name]
+                meta_parts = [f"credited: {_fmt_leave_num(s['credited'])}"]
+                if s["consumed"]:
+                    meta_parts.append(f"consumed: {_fmt_leave_num(s['consumed'])}")
+                if s["debited"]:
+                    meta_parts.append(f"debited: {_fmt_leave_num(s['debited'])}")
+                if s["reserved"]:
+                    meta_parts.append(f"reserved: {_fmt_leave_num(s['reserved'])}")
+                if s["expired"]:
+                    meta_parts.append(f"expired: {_fmt_leave_num(s['expired'])}")
+                bucket_note = f" - active buckets: {', '.join(s['active_buckets'])}" if s["active_buckets"] else ""
+                line = f"- **{lt_name}**: {_fmt_leave_num(s['remaining'])} remaining ({', '.join(meta_parts)}){bucket_note}"
+                lines.append(line)
+                records.append({"document_id": uid, "name": f"{uname} - {lt_name}", "text": line.lstrip("- ")})
+            direct_ans = "\n".join(lines).strip()
+    else:
+        named_users = [(uid, lt_stats) for uid, lt_stats in by_user.items() if uid in user_map]
+        sorted_users = sorted(named_users or by_user.items(), key=lambda kv: (user_map.get(kv[0]) or kv[0]).casefold())
+        lines = [f"Employee remaining leave balances ({len(sorted_users)} team member(s)):", ""]
+        for uid, lt_stats in sorted_users[:settings.STRUCT_MAX_RECORDS]:
+            uname = user_map.get(uid, "Team Member")
+            total_rem = round(sum(s["remaining"] for s in lt_stats.values()), 2)
+            parts = [f"{lt_name}: {_fmt_leave_num(lt_stats[lt_name]['remaining'])}" for lt_name in sorted(lt_stats)]
+            line = f"- **{uname}**: {_fmt_leave_num(total_rem)} total remaining ({', '.join(parts)})"
+            lines.append(line)
+            records.append({"document_id": uid, "name": uname, "text": line.lstrip("- ")})
+        direct_ans = "\n".join(lines).strip()
+
+    return ExactResult(
+        collection="leaveaccrualbuckets",
+        total=len(records),
+        records=records,
+        conditions=f"leave balance{f' for {target_person_name}' if target_person_name else ''}",
+        complete=len(by_user) <= settings.STRUCT_MAX_RECORDS,
+        source="planner",
+        operation="lookup" if target_ids else "list",
+        notes=["Computed live leave balance from 'leaveaccrualbuckets'."],
+        timings={"db": db_ms},
+        direct_answer=direct_ans,
+    )
 
 
 def _leave_requests_answer(question: str, current_user_id: str = None, history: list = None,
@@ -3160,6 +3541,8 @@ def _leave_requests_answer(question: str, current_user_id: str = None, history: 
 
     text = " ".join((question or "").split())
     is_superlative = bool(_LEAVE_COUNT_SUPERLATIVE_PATTERN.search(text))
+    if is_leave_balance_question(text):
+        return None
     has_leave_kw = bool(_LEAVE_TIME_PATTERN.search(text) or _LEAVE_HISTORY_PATTERN.search(text)
                         or _LEAVE_REQUEST_INTENT.search(text) or re.search(r"\bleaves?\b", text, re.IGNORECASE))
     if not has_leave_kw:
@@ -3251,7 +3634,7 @@ def _leave_requests_answer(question: str, current_user_id: str = None, history: 
     # Specific leave type filter
     lt_label = _leave_type_from_question(text)
     if lt_label and "leavetypes" in existing:
-        lt_matches = list(db["leavetypes"].find({"name": re.compile(re.escape(lt_label), re.IGNORECASE)}, {"_id": 1}))
+        lt_matches = _leave_type_docs(db, lt_label)
         if lt_matches:
             clauses.append({"leaveType": {"$in": [m["_id"] for m in lt_matches]}})
 
@@ -4304,6 +4687,7 @@ def _logged_time_answer(question: str, history: list = None, current_user_id: st
     logged-time entry is returned, regardless of STRUCT_MAX_RECORDS or MAX_RECORD_CHARS.
     """
     text = " ".join((question or "").split())
+    text = _strip_trailing_time(text)
     followup = is_logged_time_followup(text, history)
     if not is_logged_time_question(text) and not followup:
         return None
@@ -5159,6 +5543,13 @@ def try_structured(question: str, history: list = None, current_user_id: str = N
         workspace_employee_count.timings = {"plan": 0, "db": 0}
         return workspace_employee_count
 
+    leave_balance = _leave_balance_answer(question, current_user_id=current_user_id, history=history,
+                                          workspace_id=workspace_id, is_admin=is_admin)
+    if leave_balance is not None:
+        leave_balance.context = _context(leave_balance)
+        leave_balance.timings = {"plan": 0, **leave_balance.timings}
+        return leave_balance
+
     leave_types = _leave_types_answer(question, workspace_id=workspace_id)
     if leave_types is not None:
         leave_types.context = _context(leave_types)
@@ -5290,7 +5681,17 @@ def try_current_user_work(question: str, user_id: str, history: list = None, use
     """Resolve personal work questions against the authenticated account's ID."""
     if not settings.STRUCTURED_QUERIES:
         return None
-    is_personal_leave = bool(re.search(r"\b(?:my|mine|myself)\b", question, re.IGNORECASE))
+    is_personal_leave = bool(re.search(
+        r"\b(?:my|mine|myself)\b|\b(?:do|have|am|did)\s+i\b|\bi\s+(?:have|got)\b",
+        question, re.IGNORECASE,
+    ))
+    if is_personal_leave and is_leave_balance_question(question):
+        leave_balance = _leave_balance_answer(
+            question, current_user_id=user_id, history=history, user_name=user_name,
+            workspace_id=workspace_id, is_admin=is_admin)
+        if leave_balance is not None:
+            leave_balance.context = _context(leave_balance)
+            return leave_balance
     if is_personal_leave:
         leave_requests = _leave_requests_answer(
             question, current_user_id=user_id, history=history, user_name=user_name,
